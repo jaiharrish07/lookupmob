@@ -1,0 +1,813 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LookupMob — Talk to Your Database</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-0: #000000;
+            --bg-1: #050a07;
+            --bg-2: #0a140d;
+            --panel: rgba(4, 10, 7, 0.42);
+            --panel-border: rgba(0, 255, 136, 0.22);
+            --green-0: #00ff88;
+            --green-1: #10b981;
+            --green-2: #34d399;
+            --green-soft: rgba(0, 255, 136, 0.08);
+            --green-glow: rgba(0, 255, 136, 0.35);
+            --text: #d8f5e4;
+            --muted: #6b8a78;
+            --danger: #ff6b6b;
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        html, body { height: 100%; }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            background: var(--bg-0);
+            color: var(--text);
+            overflow: hidden;
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+        }
+
+        /* ---------- Layered background: gradient + grid + schema SVG + glow sweeps ---------- */
+        .bg-gradient {
+            position: fixed; inset: 0; z-index: 0;
+            background:
+                radial-gradient(ellipse 80% 60% at 20% 10%, rgba(0, 255, 136, 0.10), transparent 60%),
+                radial-gradient(ellipse 70% 50% at 85% 90%, rgba(0, 200, 120, 0.08), transparent 60%),
+                linear-gradient(180deg, #000000 0%, #040a07 40%, #000000 100%);
+        }
+
+        .bg-grid {
+            position: fixed; inset: 0; z-index: 1;
+            background-image:
+                linear-gradient(rgba(0, 255, 136, 0.09) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(0, 255, 136, 0.09) 1px, transparent 1px);
+            background-size: 54px 54px;
+            mask-image: radial-gradient(ellipse 80% 70% at 50% 50%, black 40%, transparent 100%);
+            -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 50%, black 40%, transparent 100%);
+            animation: gridDrift 60s linear infinite;
+        }
+
+        @keyframes gridDrift {
+            0% { background-position: 0 0, 0 0; }
+            100% { background-position: 48px 48px, 48px 48px; }
+        }
+
+        .bg-schema {
+            position: fixed; inset: 0; z-index: 2;
+            opacity: 1;
+            pointer-events: none;
+        }
+
+        .bg-glow {
+            position: fixed; z-index: 3; pointer-events: none;
+            width: 520px; height: 520px; border-radius: 50%;
+            background: radial-gradient(circle, rgba(0, 255, 136, 0.18), transparent 70%);
+            filter: blur(30px);
+        }
+        .bg-glow.g1 { top: -120px; left: -120px; animation: float1 14s ease-in-out infinite; }
+        .bg-glow.g2 { bottom: -160px; right: -140px; animation: float2 18s ease-in-out infinite; }
+        .bg-glow.g3 { top: 40%; left: 50%; width: 320px; height: 320px; opacity: 0.55; animation: pulse 8s ease-in-out infinite; }
+
+        @keyframes float1 {
+            0%, 100% { transform: translate(0, 0); }
+            50% { transform: translate(60px, 80px); }
+        }
+        @keyframes float2 {
+            0%, 100% { transform: translate(0, 0); }
+            50% { transform: translate(-80px, -60px); }
+        }
+        @keyframes pulse {
+            0%, 100% { transform: translate(-50%, -50%) scale(1); opacity: 0.4; }
+            50% { transform: translate(-50%, -50%) scale(1.2); opacity: 0.7; }
+        }
+
+        /* Scanning light sweep */
+        .bg-scan {
+            position: fixed; inset: 0; z-index: 4; pointer-events: none;
+            background: linear-gradient(180deg,
+                transparent 0%,
+                transparent 45%,
+                rgba(0, 255, 136, 0.04) 50%,
+                transparent 55%,
+                transparent 100%);
+            animation: scan 9s linear infinite;
+        }
+        @keyframes scan {
+            0% { transform: translateY(-100%); }
+            100% { transform: translateY(100%); }
+        }
+
+        /* ---------- Foreground layout ---------- */
+        .app {
+            position: relative; z-index: 10;
+            display: flex; flex-direction: column;
+            height: 100vh;
+            max-width: 1100px;
+            width: 100%;
+            margin: 0 auto;
+            padding: 20px;
+            gap: 16px;
+        }
+
+        header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 14px 22px;
+            background: var(--panel);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid var(--panel-border);
+            border-radius: 14px;
+            box-shadow:
+                0 0 0 1px rgba(0, 255, 136, 0.04) inset,
+                0 10px 40px rgba(0, 255, 136, 0.06),
+                0 0 60px rgba(0, 0, 0, 0.6);
+        }
+
+        .brand {
+            display: flex; align-items: center; gap: 12px;
+        }
+        .brand-logo {
+            width: 38px; height: 38px;
+            border-radius: 10px;
+            background: linear-gradient(135deg, var(--green-0), var(--green-1));
+            display: grid; place-items: center;
+            box-shadow: 0 0 20px var(--green-glow), inset 0 0 12px rgba(0, 0, 0, 0.3);
+            position: relative;
+        }
+        .brand-logo svg { width: 22px; height: 22px; stroke: #04140b; stroke-width: 2; fill: none; }
+        .brand-logo::after {
+            content: ""; position: absolute; inset: -2px;
+            border-radius: 12px;
+            background: linear-gradient(135deg, var(--green-0), transparent, var(--green-1));
+            z-index: -1; filter: blur(8px); opacity: 0.6;
+        }
+        .brand h1 {
+            font-size: 1.1rem; font-weight: 600;
+            letter-spacing: 0.02em;
+            background: linear-gradient(90deg, #ffffff, var(--green-2));
+            -webkit-background-clip: text; background-clip: text;
+            color: transparent;
+        }
+        .brand p {
+            font-size: 0.72rem; color: var(--muted);
+            margin-top: 2px; font-family: 'JetBrains Mono', monospace;
+            letter-spacing: 0.1em; text-transform: uppercase;
+        }
+
+        .status-pill {
+            display: inline-flex; align-items: center; gap: 8px;
+            padding: 7px 14px;
+            border-radius: 999px;
+            font-size: 0.78rem;
+            font-family: 'JetBrains Mono', monospace;
+            background: rgba(0, 20, 10, 0.6);
+            border: 1px solid rgba(255, 255, 255, 0.06);
+            color: var(--muted);
+            transition: all 0.3s ease;
+        }
+        .status-pill .dot {
+            width: 8px; height: 8px; border-radius: 50%;
+            background: #4a5a52;
+            transition: all 0.3s ease;
+        }
+        .status-pill.connected {
+            background: rgba(0, 255, 136, 0.08);
+            border-color: var(--green-glow);
+            color: var(--green-2);
+            box-shadow: 0 0 20px rgba(0, 255, 136, 0.15);
+        }
+        .status-pill.connected .dot {
+            background: var(--green-0);
+            box-shadow: 0 0 10px var(--green-0), 0 0 20px var(--green-glow);
+            animation: blink 1.6s ease-in-out infinite;
+        }
+        .status-pill.error {
+            background: rgba(255, 107, 107, 0.08);
+            border-color: rgba(255, 107, 107, 0.3);
+            color: var(--danger);
+        }
+        .status-pill.error .dot { background: var(--danger); }
+        @keyframes blink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.4; }
+        }
+
+        /* Connect panel */
+        .connect-card {
+            padding: 18px 22px;
+            background: var(--panel);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid var(--panel-border);
+            border-radius: 14px;
+            box-shadow:
+                0 0 0 1px rgba(0, 255, 136, 0.04) inset,
+                0 10px 40px rgba(0, 255, 136, 0.04);
+        }
+        .connect-row {
+            display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+        }
+        .field-label {
+            font-size: 0.7rem;
+            color: var(--muted);
+            text-transform: uppercase;
+            letter-spacing: 0.15em;
+            font-family: 'JetBrains Mono', monospace;
+            margin-bottom: 8px;
+            display: block;
+        }
+        .input-wrap {
+            flex: 1; min-width: 320px;
+            position: relative;
+        }
+        input[type="text"] {
+            width: 100%;
+            padding: 13px 16px 13px 44px;
+            border-radius: 10px;
+            border: 1px solid rgba(0, 255, 136, 0.15);
+            background: rgba(0, 10, 5, 0.7);
+            color: var(--text);
+            font-size: 0.92rem;
+            font-family: 'JetBrains Mono', monospace;
+            outline: none;
+            transition: all 0.25s ease;
+        }
+        input[type="text"]:focus {
+            border-color: var(--green-0);
+            background: rgba(0, 20, 10, 0.8);
+            box-shadow:
+                0 0 0 3px rgba(0, 255, 136, 0.12),
+                0 0 24px rgba(0, 255, 136, 0.18);
+        }
+        input[type="text"]::placeholder { color: #466055; }
+        input[type="text"]:disabled { opacity: 0.4; cursor: not-allowed; }
+
+        .input-wrap .input-icon {
+            position: absolute; left: 14px; top: 50%;
+            transform: translateY(-50%);
+            width: 18px; height: 18px;
+            stroke: var(--green-1); fill: none; stroke-width: 2;
+            opacity: 0.7;
+        }
+
+        button {
+            padding: 13px 24px;
+            border-radius: 10px;
+            border: 1px solid var(--green-glow);
+            background: linear-gradient(180deg, var(--green-0), var(--green-1));
+            color: #022016;
+            font-size: 0.92rem;
+            font-weight: 600;
+            font-family: 'Inter', sans-serif;
+            letter-spacing: 0.02em;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            box-shadow:
+                0 0 20px rgba(0, 255, 136, 0.25),
+                inset 0 1px 0 rgba(255, 255, 255, 0.2);
+            white-space: nowrap;
+            display: inline-flex; align-items: center; gap: 8px;
+        }
+        button:hover:not(:disabled) {
+            transform: translateY(-1px);
+            box-shadow:
+                0 0 32px rgba(0, 255, 136, 0.45),
+                inset 0 1px 0 rgba(255, 255, 255, 0.3);
+        }
+        button:active:not(:disabled) { transform: translateY(0); }
+        button:disabled {
+            background: rgba(20, 30, 25, 0.6);
+            color: #4a5a52;
+            border-color: rgba(255, 255, 255, 0.06);
+            box-shadow: none;
+            cursor: not-allowed;
+        }
+        button.ghost {
+            background: transparent;
+            color: var(--green-2);
+            border: 1px solid var(--panel-border);
+            box-shadow: none;
+        }
+        button.ghost:hover:not(:disabled) {
+            background: var(--green-soft);
+            border-color: var(--green-glow);
+            box-shadow: 0 0 20px rgba(0, 255, 136, 0.12);
+        }
+
+        /* Chat area */
+        .chat-shell {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            background: var(--panel);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid var(--panel-border);
+            border-radius: 14px;
+            box-shadow:
+                0 0 0 1px rgba(0, 255, 136, 0.04) inset,
+                0 10px 40px rgba(0, 0, 0, 0.3);
+            overflow: hidden;
+            min-height: 0;
+        }
+
+        #chat {
+            flex: 1;
+            overflow-y: auto;
+            padding: 24px 28px;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+        #chat::-webkit-scrollbar { width: 8px; }
+        #chat::-webkit-scrollbar-track { background: transparent; }
+        #chat::-webkit-scrollbar-thumb {
+            background: rgba(0, 255, 136, 0.15);
+            border-radius: 4px;
+        }
+        #chat::-webkit-scrollbar-thumb:hover { background: rgba(0, 255, 136, 0.3); }
+
+        .empty-state {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            padding: 40px;
+            gap: 14px;
+            color: var(--muted);
+        }
+        .empty-state .es-icon {
+            width: 68px; height: 68px;
+            border-radius: 16px;
+            background: linear-gradient(135deg, rgba(0, 255, 136, 0.15), rgba(0, 255, 136, 0.03));
+            border: 1px solid var(--panel-border);
+            display: grid; place-items: center;
+            box-shadow: 0 0 30px rgba(0, 255, 136, 0.1);
+        }
+        .empty-state .es-icon svg { width: 32px; height: 32px; stroke: var(--green-2); fill: none; stroke-width: 1.5; }
+        .empty-state h2 {
+            color: var(--text);
+            font-weight: 500;
+            font-size: 1.05rem;
+            letter-spacing: 0.02em;
+        }
+        .empty-state p { font-size: 0.86rem; max-width: 480px; line-height: 1.6; }
+        .empty-state .examples {
+            display: flex; gap: 8px; margin-top: 10px;
+            flex-wrap: wrap; justify-content: center;
+        }
+        .chip {
+            padding: 7px 13px;
+            border-radius: 999px;
+            background: rgba(0, 255, 136, 0.06);
+            border: 1px solid var(--panel-border);
+            color: var(--green-2);
+            font-size: 0.78rem;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            font-family: 'JetBrains Mono', monospace;
+        }
+        .chip:hover {
+            background: rgba(0, 255, 136, 0.12);
+            border-color: var(--green-glow);
+            box-shadow: 0 0 16px rgba(0, 255, 136, 0.15);
+        }
+
+        .msg {
+            max-width: 78%;
+            padding: 14px 18px;
+            border-radius: 14px;
+            line-height: 1.55;
+            font-size: 0.93rem;
+            white-space: pre-wrap;
+            word-wrap: break-word;
+            position: relative;
+            animation: slideIn 0.3s ease-out;
+        }
+        @keyframes slideIn {
+            from { opacity: 0; transform: translateY(8px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        .msg.user {
+            align-self: flex-end;
+            background: linear-gradient(135deg, rgba(0, 255, 136, 0.18), rgba(16, 185, 129, 0.12));
+            border: 1px solid var(--green-glow);
+            color: #eafff2;
+            border-bottom-right-radius: 4px;
+            box-shadow: 0 0 20px rgba(0, 255, 136, 0.1);
+        }
+        .msg.bot {
+            align-self: flex-start;
+            background: rgba(6, 14, 10, 0.8);
+            border: 1px solid var(--panel-border);
+            color: var(--text);
+            border-bottom-left-radius: 4px;
+        }
+        .msg.system {
+            align-self: center;
+            background: rgba(0, 255, 136, 0.06);
+            border: 1px solid var(--panel-border);
+            color: var(--green-2);
+            font-size: 0.82rem;
+            font-family: 'JetBrains Mono', monospace;
+            padding: 8px 14px;
+            border-radius: 999px;
+            max-width: 90%;
+        }
+        .msg.error {
+            align-self: center;
+            background: rgba(255, 107, 107, 0.06);
+            border: 1px solid rgba(255, 107, 107, 0.25);
+            color: var(--danger);
+            font-size: 0.82rem;
+            font-family: 'JetBrains Mono', monospace;
+            padding: 8px 14px;
+            border-radius: 999px;
+            max-width: 90%;
+        }
+
+        .msg .avatar {
+            position: absolute; top: -8px;
+            font-size: 0.65rem;
+            text-transform: uppercase;
+            letter-spacing: 0.15em;
+            font-family: 'JetBrains Mono', monospace;
+            color: var(--muted);
+            padding: 2px 8px;
+            background: var(--bg-0);
+            border-radius: 999px;
+        }
+        .msg.user .avatar { right: 12px; color: var(--green-2); }
+        .msg.bot .avatar { left: 12px; color: var(--green-2); }
+
+        .typing span {
+            display: inline-block;
+            width: 6px; height: 6px;
+            margin: 0 2px;
+            border-radius: 50%;
+            background: var(--green-0);
+            box-shadow: 0 0 8px var(--green-glow);
+            animation: typing 1.3s infinite;
+        }
+        .typing span:nth-child(2) { animation-delay: 0.15s; }
+        .typing span:nth-child(3) { animation-delay: 0.3s; }
+        @keyframes typing {
+            0%, 60%, 100% { transform: translateY(0); opacity: 0.4; }
+            30% { transform: translateY(-5px); opacity: 1; }
+        }
+
+        /* Input row */
+        .input-shell {
+            padding: 16px 20px;
+            display: flex;
+            gap: 12px;
+            border-top: 1px solid var(--panel-border);
+            background: rgba(0, 10, 5, 0.3);
+        }
+        .input-shell .input-wrap { min-width: 0; }
+
+        @media (max-width: 720px) {
+            .app { padding: 12px; gap: 12px; }
+            .connect-row { flex-direction: column; align-items: stretch; }
+            .input-wrap { min-width: 0; width: 100%; }
+            button { width: 100%; justify-content: center; }
+            .msg { max-width: 92%; }
+        }
+    </style>
+</head>
+<body>
+    <!-- Background layers -->
+    <div class="bg-gradient"></div>
+    <div class="bg-grid"></div>
+    <svg class="bg-schema" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
+        <defs>
+            <filter id="glow">
+                <feGaussianBlur stdDeviation="2" result="b"/>
+                <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+            </filter>
+            <linearGradient id="tableGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="rgba(0, 255, 136, 0.18)"/>
+                <stop offset="100%" stop-color="rgba(0, 255, 136, 0.04)"/>
+            </linearGradient>
+        </defs>
+
+        <!-- Table 1 -->
+        <g filter="url(#glow)" stroke="rgba(0, 255, 136, 0.75)" fill="url(#tableGrad)" stroke-width="1.5">
+            <rect x="80" y="120" width="220" height="180" rx="8"/>
+            <line x1="80" y1="155" x2="300" y2="155"/>
+            <line x1="80" y1="190" x2="300" y2="190"/>
+            <line x1="80" y1="225" x2="300" y2="225"/>
+            <line x1="80" y1="260" x2="300" y2="260"/>
+            <circle cx="100" cy="137" r="3" fill="rgba(0, 255, 136, 0.7)"/>
+            <circle cx="100" cy="172" r="3" fill="rgba(0, 255, 136, 0.4)"/>
+            <circle cx="100" cy="207" r="3" fill="rgba(0, 255, 136, 0.4)"/>
+            <circle cx="100" cy="242" r="3" fill="rgba(0, 255, 136, 0.4)"/>
+        </g>
+        <text x="115" y="142" font-family="JetBrains Mono, monospace" font-size="13" font-weight="600" fill="rgba(0, 255, 136, 0.95)">users</text>
+
+        <!-- Table 2 -->
+        <g filter="url(#glow)" stroke="rgba(0, 255, 136, 0.6)" fill="url(#tableGrad)" stroke-width="1.5">
+            <rect x="500" y="420" width="240" height="200" rx="8"/>
+            <line x1="500" y1="455" x2="740" y2="455"/>
+            <line x1="500" y1="490" x2="740" y2="490"/>
+            <line x1="500" y1="525" x2="740" y2="525"/>
+            <line x1="500" y1="560" x2="740" y2="560"/>
+            <circle cx="520" cy="437" r="3" fill="rgba(0, 255, 136, 0.6)"/>
+        </g>
+        <text x="535" y="442" font-family="JetBrains Mono, monospace" font-size="13" font-weight="600" fill="rgba(0, 255, 136, 0.9)">orders</text>
+
+        <!-- Table 3 -->
+        <g filter="url(#glow)" stroke="rgba(0, 255, 136, 0.7)" fill="url(#tableGrad)" stroke-width="1.5">
+            <rect x="1140" y="180" width="220" height="180" rx="8"/>
+            <line x1="1140" y1="215" x2="1360" y2="215"/>
+            <line x1="1140" y1="250" x2="1360" y2="250"/>
+            <line x1="1140" y1="285" x2="1360" y2="285"/>
+            <circle cx="1160" cy="197" r="3" fill="rgba(0, 255, 136, 0.7)"/>
+        </g>
+        <text x="1175" y="202" font-family="JetBrains Mono, monospace" font-size="13" font-weight="600" fill="rgba(0, 255, 136, 0.95)">products</text>
+
+        <!-- Table 4 -->
+        <g filter="url(#glow)" stroke="rgba(0, 255, 136, 0.55)" fill="url(#tableGrad)" stroke-width="1.5">
+            <rect x="1180" y="620" width="200" height="160" rx="8"/>
+            <line x1="1180" y1="655" x2="1380" y2="655"/>
+            <line x1="1180" y1="690" x2="1380" y2="690"/>
+        </g>
+        <text x="1215" y="642" font-family="JetBrains Mono, monospace" font-size="13" font-weight="600" fill="rgba(0, 255, 136, 0.85)">categories</text>
+
+        <!-- Table 5 -->
+        <g filter="url(#glow)" stroke="rgba(0, 255, 136, 0.5)" fill="url(#tableGrad)" stroke-width="1.5">
+            <rect x="140" y="580" width="200" height="160" rx="8"/>
+            <line x1="140" y1="615" x2="340" y2="615"/>
+            <line x1="140" y1="650" x2="340" y2="650"/>
+        </g>
+        <text x="175" y="602" font-family="JetBrains Mono, monospace" font-size="13" font-weight="600" fill="rgba(0, 255, 136, 0.85)">sessions</text>
+
+        <!-- Relationship lines (dashed) -->
+        <g stroke="rgba(0, 255, 136, 0.55)" stroke-width="1.3" fill="none" stroke-dasharray="4 6">
+            <path d="M 300 210 Q 400 210 500 475"/>
+            <path d="M 740 475 Q 940 350 1140 260"/>
+            <path d="M 740 560 Q 940 700 1180 700"/>
+            <path d="M 240 580 Q 240 400 240 300"/>
+        </g>
+
+        <!-- Travelling pulses along relationship lines -->
+        <circle r="3.5" fill="#00ff88" filter="url(#glow)">
+            <animateMotion dur="5s" repeatCount="indefinite" path="M 300 210 Q 400 210 500 475"/>
+        </circle>
+        <circle r="3.5" fill="#00ff88" filter="url(#glow)">
+            <animateMotion dur="6s" repeatCount="indefinite" path="M 740 475 Q 940 350 1140 260"/>
+        </circle>
+        <circle r="3" fill="#34d399" filter="url(#glow)">
+            <animateMotion dur="7s" repeatCount="indefinite" path="M 240 580 Q 240 400 240 300"/>
+        </circle>
+    </svg>
+    <div class="bg-glow g1"></div>
+    <div class="bg-glow g2"></div>
+    <div class="bg-glow g3"></div>
+    <div class="bg-scan"></div>
+
+    <!-- App -->
+    <div class="app">
+        <header>
+            <div class="brand">
+                <div class="brand-logo">
+                    <svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>
+                </div>
+                <div>
+                    <h1>LookupMob</h1>
+                    <p>Talk to your database</p>
+                </div>
+            </div>
+            <span id="status" class="status-pill">
+                <span class="dot"></span>
+                <span id="status-text">Idle</span>
+            </span>
+        </header>
+
+        <!-- Connection -->
+        <div class="connect-card">
+            <label class="field-label" for="db-url">Database Connection String</label>
+            <div class="connect-row">
+                <div class="input-wrap">
+                    <svg class="input-icon" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>
+                    <input type="text" id="db-url" placeholder="sqlite:///store.db  ·  postgresql://user:pass@host/db  ·  mysql+pymysql://..." value="sqlite:///store.db" />
+                </div>
+                <button id="connect-btn" onclick="connectDB()">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M5 12h14M13 5l7 7-7 7"/></svg>
+                    Connect
+                </button>
+                <button id="disconnect-btn" class="ghost" onclick="disconnectDB()" style="display:none;">Disconnect</button>
+            </div>
+        </div>
+
+        <!-- Chat -->
+        <div class="chat-shell">
+            <div id="chat">
+                <div class="empty-state" id="empty-state">
+                    <div class="es-icon">
+                        <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                    </div>
+                    <h2>Connect a database to begin</h2>
+                    <p>Once connected, ask anything in plain English. The agent generates SQL, runs it, and explains the result.</p>
+                    <div class="examples">
+                        <span class="chip" onclick="useExample(this)">Which customer spent the most?</span>
+                        <span class="chip" onclick="useExample(this)">Top 5 selling products</span>
+                        <span class="chip" onclick="useExample(this)">Total revenue last month</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="input-shell">
+                <div class="input-wrap">
+                    <svg class="input-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.3-4.3"/></svg>
+                    <input type="text" id="question" placeholder="Connect a database first…" disabled />
+                </div>
+                <button id="send" onclick="askQuestion()" disabled>
+                    Ask
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M5 12h14M13 5l7 7-7 7"/></svg>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const API_URL = window.location.origin;
+        const SESSION_ID = crypto.randomUUID();
+
+        const chat = document.getElementById("chat");
+        const input = document.getElementById("question");
+        const sendBtn = document.getElementById("send");
+        const connectBtn = document.getElementById("connect-btn");
+        const disconnectBtn = document.getElementById("disconnect-btn");
+        const statusEl = document.getElementById("status");
+        const statusText = document.getElementById("status-text");
+        const emptyState = document.getElementById("empty-state");
+
+        function setStatus(state, text) {
+            statusEl.className = "status-pill " + state;
+            statusText.textContent = text;
+        }
+
+        function clearEmptyState() {
+            if (emptyState && emptyState.parentNode) emptyState.remove();
+        }
+
+        function useExample(el) {
+            if (input.disabled) return;
+            input.value = el.textContent;
+            input.focus();
+        }
+
+        input.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" && !sendBtn.disabled) askQuestion();
+        });
+
+        document.getElementById("db-url").addEventListener("keydown", (e) => {
+            if (e.key === "Enter" && !connectBtn.disabled) connectDB();
+        });
+
+        async function connectDB() {
+            const dbUrl = document.getElementById("db-url").value.trim();
+            if (!dbUrl) return;
+
+            connectBtn.disabled = true;
+            setStatus("", "Connecting…");
+
+            try {
+                const res = await fetch(`${API_URL}/connect`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ session_id: SESSION_ID, database_url: dbUrl }),
+                });
+                const data = await res.json();
+
+                if (res.ok) {
+                    setStatus("connected", `Connected · ${data.table_count} tables`);
+                    input.disabled = false;
+                    input.placeholder = "Ask a question in plain English…";
+                    sendBtn.disabled = false;
+                    connectBtn.style.display = "none";
+                    disconnectBtn.style.display = "inline-flex";
+                    clearEmptyState();
+                    addMessage(`Connected. Tables: ${data.tables.join(", ")}`, "system");
+                    input.focus();
+                } else {
+                    setStatus("error", "Failed");
+                    clearEmptyState();
+                    addMessage(`Connection failed: ${data.detail}`, "error");
+                    connectBtn.disabled = false;
+                }
+            } catch (err) {
+                setStatus("error", "Unreachable");
+                clearEmptyState();
+                addMessage("Could not reach the server. Is it running?", "error");
+                connectBtn.disabled = false;
+            }
+        }
+
+        async function disconnectDB() {
+            try {
+                await fetch(`${API_URL}/disconnect`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ session_id: SESSION_ID, database_url: "" }),
+                });
+            } catch (_) {}
+            setStatus("", "Idle");
+            input.disabled = true;
+            input.placeholder = "Connect a database first…";
+            sendBtn.disabled = true;
+            connectBtn.disabled = false;
+            connectBtn.style.display = "inline-flex";
+            disconnectBtn.style.display = "none";
+            addMessage("Disconnected.", "system");
+        }
+
+        async function askQuestion() {
+            const text = input.value.trim();
+            if (!text) return;
+
+            clearEmptyState();
+            addMessage(text, "user");
+            input.value = "";
+            sendBtn.disabled = true;
+            input.disabled = true;
+
+            const loadingEl = addLoading();
+
+            try {
+                const res = await fetch(`${API_URL}/ask`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ session_id: SESSION_ID, text }),
+                });
+                const data = await res.json();
+                loadingEl.remove();
+                if (res.ok) {
+                    addMessage(data.answer, "bot");
+                } else {
+                    addMessage(data.detail || "Something went wrong.", "error");
+                }
+            } catch (err) {
+                loadingEl.remove();
+                addMessage("Something went wrong. Try again.", "error");
+            }
+
+            sendBtn.disabled = false;
+            input.disabled = false;
+            input.focus();
+        }
+
+        function addMessage(text, type) {
+            const div = document.createElement("div");
+            div.className = `msg ${type}`;
+            if (type === "user" || type === "bot") {
+                const avatar = document.createElement("span");
+                avatar.className = "avatar";
+                avatar.textContent = type === "user" ? "YOU" : "AGENT";
+                div.appendChild(avatar);
+                const body = document.createElement("span");
+                body.textContent = text;
+                div.appendChild(body);
+            } else {
+                div.textContent = text;
+            }
+            chat.appendChild(div);
+            chat.scrollTop = chat.scrollHeight;
+            return div;
+        }
+
+        function addLoading() {
+            const div = document.createElement("div");
+            div.className = "msg bot";
+            const avatar = document.createElement("span");
+            avatar.className = "avatar";
+            avatar.textContent = "AGENT";
+            div.appendChild(avatar);
+            const typing = document.createElement("span");
+            typing.className = "typing";
+            typing.innerHTML = "<span></span><span></span><span></span>";
+            div.appendChild(typing);
+            chat.appendChild(div);
+            chat.scrollTop = chat.scrollHeight;
+            return div;
+        }
+    </script>
+</body>
+</html>
